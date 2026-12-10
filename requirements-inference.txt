@@ -1,0 +1,13 @@
+# CPU-only serving dependencies. No PyTorch or training/export packages.
+# Initial compatibility ranges; pin exact versions after validation.
+numpy>=2.4,<3
+onnxruntime>=1.23,<2
+qdrant-client>=1.20,<2
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+PyYAML>=6.0,<7
+psutil>=7,<8
+
+# sqlite3 is included with Python; no separate package is required.
+lightgbm>=4.6,<5
+python-dotenv>=1,<2
