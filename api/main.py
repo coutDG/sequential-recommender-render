@@ -8,7 +8,7 @@ import lightgbm as lgb
 import numpy as np
 import onnxruntime as ort
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import UnexpectedResponse
@@ -101,6 +101,22 @@ app = FastAPI(title="UK Product Recommender", lifespan=lifespan)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+
+@app.get("/products")
+def search_products(q: str = Query(min_length=2, max_length=100)):
+    query = q.strip()
+    if len(query) < 2:
+        return {"products": []}
+    pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+    with closing(connect(app.state.directory)) as db:
+        rows = db.execute(
+            "SELECT * FROM products WHERE title LIKE ? ESCAPE '!' "
+            "OR brand LIKE ? ESCAPE '!' OR asin = ? LIMIT 40",
+            (pattern, pattern, query.upper()),
+        ).fetchall()
+    return {"products": [product(row) for row in rows]}
 
 
 @app.get("/products/{asin}")
