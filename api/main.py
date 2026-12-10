@@ -109,12 +109,48 @@ def search_products(q: str = Query(min_length=2, max_length=100)):
     query = q.strip()
     if len(query) < 2:
         return {"products": []}
-    pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+    def escape(value):
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+    normalized = " ".join(query.lower().split())
+    term = escape(normalized)
+    tokens = list(dict.fromkeys(normalized.split()))
+    aliases = {
+        "playstation": ["ps5", "ps4", "play station"],
+        "playstation 5": ["ps5", "play station 5"],
+        "playstation 4": ["ps4", "play station 4"],
+        "ps5": ["playstation 5", "play station 5"],
+        "ps4": ["playstation 4", "play station 4"],
+    }.get(normalized, [])
+    searchable = "(title || ' ' || coalesce(brand, ''))"
+    match_all = " AND ".join(f"{searchable} LIKE ? ESCAPE '!'" for _ in tokens)
+    alias_matches = "".join(" OR title LIKE ? ESCAPE '!'" for _ in aliases)
+    console_priority = ""
+    if aliases:
+        console_priority = """
+            WHEN (title LIKE 'PlayStation%Console%' OR title LIKE 'Sony%Console%'
+                  OR title LIKE 'PS5 Console%' OR title LIKE 'PS4 Console%'
+                  OR title LIKE 'PlayStation 5%' OR title LIKE 'Sony PlayStation 5%')
+                 AND title NOT LIKE '% for %' AND title NOT LIKE '% case%'
+                 AND title NOT LIKE '% controller%' AND title NOT LIKE '% stand%'
+                 AND title NOT LIKE '% skin%' AND title NOT LIKE '% cover%'
+                 AND (? NOT IN ('ps5', 'playstation 5') OR title NOT LIKE '%PS4%')
+                 AND (? NOT IN ('ps4', 'playstation 4') OR title NOT LIKE '%PS5%') THEN 1
+        """
     with closing(connect(app.state.directory)) as db:
         rows = db.execute(
-            "SELECT * FROM products WHERE title LIKE ? ESCAPE '!' "
-            "OR brand LIKE ? ESCAPE '!' OR asin = ? LIMIT 40",
-            (pattern, pattern, query.upper()),
+            f"""SELECT * FROM products
+                WHERE asin = ? OR ({match_all}){alias_matches}
+                ORDER BY CASE WHEN asin = ? THEN 0
+                    {console_priority}
+                    WHEN title = ? COLLATE NOCASE THEN 2
+                    WHEN title LIKE ? ESCAPE '!' THEN 3
+                    WHEN title LIKE ? ESCAPE '!' THEN 4
+                    ELSE 5 END, length(title), item_id
+                LIMIT 40""",
+            (query.upper(), *(f"%{escape(token)}%" for token in tokens),
+             *(f"%{escape(alias)}%" for alias in aliases), query.upper(),
+             *([normalized] * 2 if aliases else []), normalized, f"{term}%", f"%{term}%"),
         ).fetchall()
     return {"products": [product(row) for row in rows]}
 
